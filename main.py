@@ -1,10 +1,16 @@
 import os
 
 
-def sparse(grid, step):
+def sparse(grid, step, start=None, end=None):
     border = b'#' * step
-    cells = bytearray(border + grid + border)
-    a, b = [cells.index(83)], [cells.index(69)]
+    cells = bytearray(border)
+    cells.extend(grid)
+    cells.extend(border)
+    if start is None:
+        start = grid.index(83)
+        end = grid.index(69)
+    a = [start + step]
+    b = [end + step]
     mine, other = 83, 69
     depth = 0
     while a and b:
@@ -49,6 +55,25 @@ def sparse(grid, step):
 TABLE = bytes.maketrans(b'.SE#\n', b'11100')
 
 
+def monotone(grid, step, top, bottom, c, x):
+    # Bit zero is the starting column; increasing bit positions approach x.
+    left = min(c, x)
+    width = abs(c - x) + 1
+    reachable = 1
+    for offset in range(top * step + left, bottom * step + left + 1, step):
+        row = grid[offset:offset + width]
+        if c < x:
+            row = row[::-1]
+        clear = int(row.translate(TABLE), 2)
+        seeds = reachable & clear
+        if not seeds:
+            return False
+        # Adding a seed carries through consecutive open cells up to a wall.
+        # Restore all seed bits, including any crossed by another carry.
+        reachable = seeds | (clear & ~(clear + seeds))
+    return reachable.bit_length() == width
+
+
 def distance(grid, step):
     start, end = grid.index(83), grid.index(69)
     r, c = divmod(start, step)
@@ -69,24 +94,36 @@ def distance(grid, step):
                 (p+step < len(grid) and grid[p+step] == 46)):
             return -1
 
-    # Narrow corridors usually have very small frontiers.
-    if grid.count(b'#') * 100 >= 37 * len(grid):
-        return sparse(grid, step)
-    # Each LF is a blocked column. The first byte is the most significant bit.
-    n = len(grid) - 1
-    wave = 1 << (n - start)
-    goal = 1 << (n - end)
-    free = int(grid.translate(TABLE), 2) ^ wave
-    depth = 0
-    # Limit wide-integer work even for winding paths in mostly open grids.
-    limit = 2 * (len(grid) // step + step)
-    while wave and depth < limit:
-        wave = ((wave >> 1) | (wave << 1) | (wave >> step) | (wave << step)) & free
-        depth += 1
-        if wave & goal:
+    walls = grid.count(b'#')
+    if walls * 100 >= 37 * len(grid):
+        return sparse(grid, step, start, end)
+    if walls * 10 < len(grid) and bottom - top > 1:
+        upper, lower = (c, x) if r < y else (x, c)
+        if monotone(grid, step, top, bottom, upper, lower):
+            return bottom - top + right - left
+    return waves(grid, step, start, end)
+
+
+def waves(grid, step, start, end):
+    # LF supplies a blocked column. A move off either end has no free bit.
+    last = len(grid) - 1
+    a = 1 << (last - start)
+    b = 1 << (last - end)
+    unseen = int(grid.translate(TABLE), 2) ^ a ^ b
+    # Each expansion advances the sum of the two BFS radii by one.
+    # Adjacent explored regions must first touch at their outer layers.
+    budget = 2 * (len(grid) // step + step)
+    for depth in range(1, budget + 1):
+        neighbors = (a << 1) | (a >> 1) | (a << step) | (a >> step)
+        if neighbors & b:
             return depth
-        free ^= wave
-    return sparse(grid, step) if wave else -1
+        layer = neighbors & unseen
+        if not layer:
+            return -1
+        unseen ^= layer
+        a, b = b, layer
+    # A long winding corridor is cheaper with explicit cell frontiers.
+    return sparse(grid, step, start, end)
 
 
 def solve(data):
