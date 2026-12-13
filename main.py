@@ -112,5 +112,5 @@ def main(src='/input', dst='/output'):
 
 
 if __name__ == '__main__':
-    main()
-
+    main(os.getenv('MAKEFUN_INPUT_DIR', '/input'),
+         os.getenv('MAKEFUN_OUTPUT_DIR', '/output'))
